@@ -1,0 +1,2472 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flow</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      /* Claude-inspired Warm Autumn Light Palette */
+      --bg: #f6f3ec;
+      --grid-dot: #dcd5c9;
+      --surface: #fdfbf7;
+      --surface-elevated: #ffffff;
+      --surface-muted: #efeae0;
+      --border: #e5dfd3;
+      --border-strong: #c8bfb0;
+      --text: #221f1c;
+      --text-muted: #787066;
+
+      --accent: #d97757;       /* Warm Terracotta */
+      --accent-hover: #c56242;
+      --accent-soft: rgba(217, 119, 87, 0.13);
+      --danger: #b84a42;
+      --danger-soft: rgba(184, 74, 66, 0.12);
+
+      --wire-default: #8a8178;
+      --shadow: 0 10px 28px -6px rgba(42, 34, 24, 0.08), 0 3px 10px -4px rgba(42, 34, 24, 0.04);
+      --shadow-selected: 0 0 0 2px var(--accent), 0 18px 36px -8px rgba(217, 119, 87, 0.22);
+      --glass: rgba(253, 251, 247, 0.88);
+    }
+
+    html[data-theme="dark"] {
+      /* Warm Charcoal & Ember Autumn Dark Palette */
+      --bg: #171513;
+      --grid-dot: #2d2924;
+      --surface: #211e1b;
+      --surface-elevated: #282420;
+      --surface-muted: #2d2823;
+      --border: #36302a;
+      --border-strong: #524940;
+      --text: #f1ece4;
+      --text-muted: #a09689;
+
+      --accent: #e08363;
+      --accent-hover: #ea9476;
+      --accent-soft: rgba(224, 131, 99, 0.16);
+      --danger: #df6b62;
+      --danger-soft: rgba(223, 107, 98, 0.16);
+
+      --wire-default: #9c9184;
+      --shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.45), 0 4px 12px -4px rgba(0, 0, 0, 0.3);
+      --shadow-selected: 0 0 0 2px var(--accent), 0 18px 38px -8px rgba(224, 131, 99, 0.25);
+      --glass: rgba(33, 30, 27, 0.88);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      user-select: none;
+      transition: background-color 0.35s ease, color 0.25s ease;
+    }
+
+    /* Keyframe Animations */
+    @keyframes blockPopIn {
+      0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    @keyframes fadeSlideDown {
+      0% { opacity: 0; transform: translateY(-6px) scale(0.97); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes modalIn {
+      0% { opacity: 0; transform: scale(0.95) translateY(10px); }
+      100% { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    @keyframes wireFlowAnim {
+      to { stroke-dashoffset: -28; }
+    }
+
+    /* Workspace Canvas */
+    #viewport {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      cursor: grab;
+      background-color: var(--bg);
+      background-image: radial-gradient(var(--grid-dot) 1.3px, transparent 1.3px);
+      background-size: 24px 24px;
+      transition: background-color 0.35s ease;
+    }
+
+    #viewport.panning {
+      cursor: grabbing;
+    }
+
+    #world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      transform-origin: 0 0;
+    }
+
+    /* SVG Connections Layer */
+    #wires-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .wire-group {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+
+    .wire-hit {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 18px;
+    }
+
+    .wire-path {
+      fill: none;
+      stroke-width: 2.4px;
+      stroke-linecap: round;
+      transition: stroke-width 0.18s ease, filter 0.18s ease;
+    }
+
+    .wire-path.animated {
+      stroke-dasharray: 8 6;
+      animation: wireFlowAnim 0.85s linear infinite;
+    }
+
+    .wire-group:hover .wire-path {
+      stroke-width: 3.4px;
+    }
+
+    .wire-group.selected .wire-path {
+      stroke-width: 3.8px;
+      filter: drop-shadow(0 0 6px var(--accent-soft));
+    }
+
+    .wire-preview {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 2.4px;
+      stroke-dasharray: 6 5;
+      pointer-events: none;
+    }
+
+    .wire-label-bg {
+      fill: var(--surface-elevated);
+      stroke: var(--border);
+      stroke-width: 1px;
+      rx: 7;
+      ry: 7;
+      transition: fill 0.3s ease, stroke 0.2s ease;
+    }
+
+    .wire-group.selected .wire-label-bg {
+      stroke: var(--accent);
+    }
+
+    .wire-label-text {
+      font-size: 11px;
+      font-weight: 600;
+      fill: var(--text);
+      text-anchor: middle;
+      dominant-baseline: central;
+      pointer-events: none;
+    }
+
+    /* Blocks Base */
+    .flow-block {
+      position: absolute;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      z-index: 3;
+      min-width: 200px;
+      min-height: 130px;
+      animation: blockPopIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: box-shadow 0.2s ease, background-color 0.3s ease, border-color 0.3s ease;
+    }
+
+    .flow-block.is-frame {
+      z-index: 1;
+      background: rgba(217, 119, 87, 0.06);
+      border-style: dashed;
+      border-width: 1.5px;
+      box-shadow: none;
+    }
+
+    html[data-theme="dark"] .flow-block.is-frame {
+      background: rgba(224, 131, 99, 0.06);
+    }
+
+    .flow-block.selected {
+      box-shadow: var(--shadow-selected);
+      z-index: 10;
+    }
+
+    .flow-block.is-frame.selected {
+      z-index: 1;
+    }
+
+    .flow-block.dragging {
+      opacity: 0.96;
+      z-index: 20;
+    }
+
+    .block-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-elevated);
+      border-radius: 16px 16px 0 0;
+      cursor: move;
+      transition: background-color 0.3s ease, border-color 0.3s ease;
+    }
+
+    .flow-block.is-frame .block-header {
+      background: transparent;
+      border-bottom-color: transparent;
+    }
+
+    .block-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .block-badge {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .block-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .block-actions {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      flex-shrink: 0;
+      opacity: 0.72;
+      transition: opacity 0.15s ease;
+    }
+
+    .flow-block:hover .block-actions,
+    .flow-block.selected .block-actions {
+      opacity: 1;
+    }
+
+    .icon-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--surface-muted);
+      color: var(--text);
+    }
+
+    .icon-btn:active {
+      transform: scale(0.92);
+    }
+
+    .icon-btn.danger:hover {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .block-body {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .block-body canvas {
+      width: 100% !important;
+      height: 100% !important;
+    }
+
+    /* Text Box Styling */
+    .textbox-editor {
+      width: 100%;
+      height: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      line-height: 1.55;
+      user-select: text;
+    }
+
+    .textbox-editor::placeholder {
+      color: var(--text-muted);
+      opacity: 0.7;
+    }
+
+    .textbox-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-top: 8px;
+      margin-top: 6px;
+      border-top: 1px dashed var(--border);
+      opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+
+    .flow-block:hover .textbox-toolbar,
+    .flow-block.selected .textbox-toolbar {
+      opacity: 1;
+    }
+
+    .mini-pill {
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .mini-pill:hover, .mini-pill.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    /* KPI Block Styling */
+    .kpi-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 6px;
+      padding: 4px 6px;
+    }
+
+    .kpi-value {
+      font-size: 34px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      color: var(--text);
+    }
+
+    .kpi-sub-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .kpi-delta {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(107, 142, 110, 0.16);
+      color: #557a58;
+    }
+
+    html[data-theme="dark"] .kpi-delta {
+      color: #8fbc93;
+    }
+
+    .kpi-delta.negative {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .kpi-caption {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Checklist Block Styling */
+    .checklist-wrap {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .checklist-progress {
+      height: 4px;
+      width: 100%;
+      background: var(--surface-muted);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 4px;
+      flex-shrink: 0;
+    }
+
+    .checklist-progress-bar {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    .check-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text);
+      padding: 4px 6px;
+      border-radius: 8px;
+      transition: background-color 0.15s ease;
+    }
+
+    .check-item:hover {
+      background: var(--surface-muted);
+    }
+
+    .check-item input[type="checkbox"] {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    .check-item.done span {
+      text-decoration: line-through;
+      color: var(--text-muted);
+    }
+
+    /* Resize Handle */
+    .resize-handle {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 16px;
+      height: 16px;
+      cursor: nwse-resize;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 3px;
+      color: var(--text-muted);
+      opacity: 0.45;
+      transition: opacity 0.15s ease;
+    }
+
+    .flow-block:hover .resize-handle {
+      opacity: 0.9;
+    }
+
+    .resize-handle svg {
+      width: 10px;
+      height: 10px;
+      pointer-events: none;
+    }
+
+    /* Connection Ports */
+    .port {
+      position: absolute;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: var(--surface-elevated);
+      border: 2.5px solid var(--border-strong);
+      cursor: crosshair;
+      z-index: 15;
+      opacity: 0;
+      transform: scale(0.8);
+      transition: opacity 0.15s ease, transform 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .flow-block:hover .port,
+    .flow-block.selected .port,
+    body.is-connecting .port {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .port:hover,
+    .port.active-source {
+      transform: scale(1.35) !important;
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      opacity: 1;
+    }
+
+    .port-top { top: -6.5px; left: 50%; margin-left: -6.5px; }
+    .port-right { right: -6.5px; top: 50%; margin-top: -6.5px; }
+    .port-bottom { bottom: -6.5px; left: 50%; margin-left: -6.5px; }
+    .port-left { left: -6.5px; top: 50%; margin-top: -6.5px; }
+
+    /* Floating Toolbar */
+    .toolbar {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      padding: 7px 10px;
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      z-index: 100;
+      transition: background-color 0.35s ease, border-color 0.35s ease;
+    }
+
+    .brand {
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+      padding: 0 10px 0 4px;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      border-right: 1px solid var(--border);
+      margin-right: 2px;
+    }
+
+    .btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 11px;
+      border-radius: 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-muted);
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+    }
+
+    .btn-outline {
+      border-color: var(--border);
+      background: var(--surface-elevated);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn.active-toggle {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(217, 119, 87, 0.3);
+    }
+
+    .btn-danger {
+      color: var(--danger);
+    }
+
+    .btn-danger:hover {
+      background: var(--danger-soft);
+    }
+
+    .divider-v {
+      width: 1px;
+      height: 20px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+
+    /* Dropdown Menu */
+    .dropdown-wrap {
+      position: relative;
+    }
+
+    .dropdown-menu {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      min-width: 195px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 6px;
+      box-shadow: var(--shadow);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 150;
+      animation: fadeSlideDown 0.16s ease;
+    }
+
+    .dropdown-menu.open {
+      display: flex;
+    }
+
+    .dropdown-item {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: background-color 0.14s ease;
+    }
+
+    .dropdown-item:hover {
+      background: var(--surface-muted);
+    }
+
+    .dropdown-item span.sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Empty Canvas Prompt */
+    #empty-hint {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      text-align: center;
+      pointer-events: none;
+      z-index: 5;
+      color: var(--text-muted);
+      max-width: 380px;
+      padding: 26px 28px;
+      border-radius: 20px;
+      background: var(--glass);
+      border: 1px dashed var(--border-strong);
+      backdrop-filter: blur(8px);
+      transition: opacity 0.3s ease, background-color 0.35s ease;
+    }
+
+    #empty-hint h2 {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--text);
+      margin-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+
+    #empty-hint p {
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    /* Zoom HUD */
+    .zoom-hud {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      background: var(--glass);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      padding: 5px;
+      border-radius: 13px;
+      box-shadow: var(--shadow);
+      z-index: 100;
+      font-size: 12px;
+      font-weight: 600;
+      transition: background-color 0.35s ease, border-color 0.35s ease;
+    }
+
+    .zoom-hud button {
+      border: none;
+      background: transparent;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      color: var(--text);
+      transition: background-color 0.15s ease;
+    }
+
+    .zoom-hud button:hover {
+      background: var(--surface-muted);
+    }
+
+    .zoom-level {
+      min-width: 46px;
+      text-align: center;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+
+    /* Wire Floating Inspector */
+    #wire-inspector {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      align-items: center;
+      gap: 8px;
+      background: var(--glass);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+      z-index: 110;
+      animation: fadeSlideDown 0.18s ease;
+    }
+
+    #wire-inspector.open {
+      display: flex;
+    }
+
+    #wire-inspector input[type="text"] {
+      border: 1px solid var(--border);
+      background: var(--surface-elevated);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+      width: 150px;
+      outline: none;
+    }
+
+    #wire-inspector input[type="text"]:focus {
+      border-color: var(--accent);
+    }
+
+    .color-dots {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .color-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+
+    .color-dot:hover { transform: scale(1.2); }
+    .color-dot.active { border-color: var(--text); transform: scale(1.15); }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 13, 11, 0.42);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+      padding: 16px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      background: var(--surface-elevated);
+      width: 100%;
+      max-width: 560px;
+      max-height: 88vh;
+      border-radius: 18px;
+      border: 1px solid var(--border);
+      box-shadow: 0 24px 55px -12px rgba(0, 0, 0, 0.32);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: text;
+      animation: modalIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .modal-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .modal-header h3 {
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .modal-body {
+      padding: 18px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .form-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .field input,
+    .field select,
+    .field textarea {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      font-size: 13px;
+      outline: none;
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+    }
+
+    .field input:focus,
+    .field select:focus,
+    .field textarea:focus {
+      border-color: var(--accent);
+    }
+
+    .toggles-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      padding: 4px 0;
+    }
+
+    .toggle-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .toggle-check input {
+      accent-color: var(--accent);
+      width: 15px;
+      height: 15px;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .data-table th {
+      text-align: left;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      padding: 6px 4px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .data-table td {
+      padding: 5px 4px;
+    }
+
+    .data-table input[type="text"],
+    .data-table input[type="number"] {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+
+    .data-table input[type="color"] {
+      width: 34px;
+      height: 30px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      background: var(--surface);
+      cursor: pointer;
+    }
+
+    .modal-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      background: var(--surface);
+    }
+
+    .help-tip {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--glass);
+      backdrop-filter: blur(10px);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      border-radius: 11px;
+      z-index: 90;
+      transition: background-color 0.35s ease, border-color 0.35s ease;
+    }
+
+    @media (max-width: 820px) {
+      .help-tip { display: none; }
+      .toolbar { max-width: calc(100vw - 20px); overflow-x: auto; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Floating Toolbar -->
+  <div class="toolbar">
+    <div class="brand">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="2"/>
+        <rect x="14" y="14" width="7" height="7" rx="2"/>
+        <path d="M10 6.5h3.5A3.5 3.5 0 0 1 17 10v4"/>
+      </svg>
+      Flow
+    </div>
+
+    <button class="btn btn-primary" id="btn-add-chart">+ Chart</button>
+    <button class="btn btn-outline" id="btn-add-text">+ Text</button>
+
+    <div class="dropdown-wrap">
+      <button class="btn btn-outline" id="btn-more-blocks">+ More &#9662;</button>
+      <div class="dropdown-menu" id="more-menu">
+        <button class="dropdown-item" data-create="kpi">KPI Metric Card <span class="sub">Big stat</span></button>
+        <button class="dropdown-item" data-create="checklist">Checklist <span class="sub">Tasks</span></button>
+        <button class="dropdown-item" data-create="frame">Section Frame <span class="sub">Group</span></button>
+      </div>
+    </div>
+
+    <div class="divider-v"></div>
+
+    <button class="btn" id="btn-snap" title="Snap blocks to 24px grid">Snap</button>
+    <button class="btn" id="btn-theme" title="Toggle Dark / Light Mode">&#9790; Dark</button>
+
+    <div class="divider-v"></div>
+
+    <button class="btn" id="btn-export" title="Export workspace as JSON">Export</button>
+    <button class="btn" id="btn-import" title="Import workspace JSON">Import</button>
+    <button class="btn btn-danger" id="btn-clear" title="Clear canvas">Clear</button>
+    <input type="file" id="import-file" accept=".json" style="display:none" />
+  </div>
+
+  <!-- Empty Canvas Prompt -->
+  <div id="empty-hint">
+    <h2>Welcome to Flow</h2>
+    <p>Start on a clean slate. Add <strong>Charts</strong>, <strong>Text Boxes</strong>, <strong>KPIs</strong>, or <strong>Checklists</strong>—or double-click anywhere on the canvas to create a chart.</p>
+  </div>
+
+  <!-- Infinite Workspace -->
+  <div id="viewport">
+    <div id="world">
+      <svg id="wires-layer"></svg>
+      <div id="blocks-layer"></div>
+    </div>
+  </div>
+
+  <!-- Selected Wire Inspector -->
+  <div id="wire-inspector">
+    <input type="text" id="wire-label-input" placeholder="Wire label..." />
+    <button class="btn btn-outline" id="wire-line-btn" style="padding:5px 9px;font-size:12px;">Solid</button>
+    <button class="btn btn-outline" id="wire-curve-btn" style="padding:5px 9px;font-size:12px;">Curved</button>
+    <button class="btn btn-outline" id="wire-arrow-btn" style="padding:5px 9px;font-size:12px;">Arrow: On</button>
+    <div class="color-dots" id="wire-colors"></div>
+    <button class="btn btn-danger" id="wire-delete-btn" style="padding:5px 9px;font-size:12px;">Delete</button>
+  </div>
+
+  <!-- Bottom Tips & Zoom -->
+  <div class="help-tip">
+    Double-click canvas: New chart &bull; Hover edges for ports &bull; Drag background: Pan &bull; Wheel: Zoom
+  </div>
+
+  <div class="zoom-hud">
+    <button id="zoom-out" title="Zoom Out">&minus;</button>
+    <div class="zoom-level" id="zoom-reset" title="Reset Zoom & Pan">100%</div>
+    <button id="zoom-in" title="Zoom In">+</button>
+    <button id="zoom-fit" title="Center View">&#8982;</button>
+  </div>
+
+  <!-- Universal Block Editor Modal -->
+  <div class="modal-backdrop" id="editor-modal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modal-title-heading">Edit Block</h3>
+        <button class="icon-btn" id="modal-close">&times;</button>
+      </div>
+      <div class="modal-body" id="modal-body-content"></div>
+      <div class="modal-footer">
+        <button class="btn" id="modal-cancel">Cancel</button>
+        <button class="btn btn-primary" id="modal-save">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'flow_workspace_v2';
+    const THEME_KEY = 'flow_theme_v1';
+
+    // Warm Autumn Minimalist Palette
+    const AUTUMN_PALETTE = [
+      '#d97757', // Terracotta
+      '#d99b52', // Amber Ochre
+      '#6b8e6e', // Sage Olive
+      '#6e8299', // Slate Blue
+      '#a85555', // Warm Burgundy
+      '#8f6d8a', // Dusty Plum
+      '#c7a954', // Honey Wheat
+      '#8c6d53'  // Chestnut
+    ];
+
+    const WIRE_COLORS = [
+      '#8a8178',
+      '#d97757',
+      '#d99b52',
+      '#6b8e6e',
+      '#6e8299',
+      '#a85555'
+    ];
+
+    const BLOCK_TINTS = [
+      { name: 'Default', light: '', dark: '' },
+      { name: 'Terracotta', light: '#fbf1ec', dark: '#2c211d' },
+      { name: 'Ochre', light: '#fbf5e9', dark: '#2b251b' },
+      { name: 'Sage', light: '#eff4ef', dark: '#1e271f' },
+      { name: 'Slate', light: '#eff3f6', dark: '#1e242a' }
+    ];
+
+    const state = {
+      panX: 0,
+      panY: 0,
+      zoom: 1,
+      snap: false,
+      blocks: [],
+      wires: [],
+      selectedBlockId: null,
+      selectedWireId: null
+    };
+
+    const chartInstances = new Map();
+
+    // DOM refs
+    const viewport = document.getElementById('viewport');
+    const world = document.getElementById('world');
+    const blocksLayer = document.getElementById('blocks-layer');
+    const wiresLayer = document.getElementById('wires-layer');
+    const emptyHint = document.getElementById('empty-hint');
+    const zoomResetBtn = document.getElementById('zoom-reset');
+    const btnTheme = document.getElementById('btn-theme');
+    const btnSnap = document.getElementById('btn-snap');
+    const moreMenu = document.getElementById('more-menu');
+
+    const wireInspector = document.getElementById('wire-inspector');
+    const wireLabelInput = document.getElementById('wire-label-input');
+    const wireLineBtn = document.getElementById('wire-line-btn');
+    const wireCurveBtn = document.getElementById('wire-curve-btn');
+    const wireArrowBtn = document.getElementById('wire-arrow-btn');
+    const wireColorsEl = document.getElementById('wire-colors');
+    const wireDeleteBtn = document.getElementById('wire-delete-btn');
+
+    const editorModal = document.getElementById('editor-modal');
+    const modalHeading = document.getElementById('modal-title-heading');
+    const modalBody = document.getElementById('modal-body-content');
+    let editingBlockId = null;
+
+    // Interaction state
+    let panning = null;
+    let draggingBlock = null;
+    let resizingBlock = null;
+    let connecting = null;
+    let previewPathEl = null;
+
+    const uid = () => Math.random().toString(36).slice(2, 10);
+    const snapVal = (v) => state.snap ? Math.round(v / 24) * 24 : Math.round(v);
+
+    function isDark() {
+      return document.documentElement.getAttribute('data-theme') === 'dark';
+    }
+
+    function setTheme(theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      localStorage.setItem(THEME_KEY, theme);
+      btnTheme.innerHTML = theme === 'dark' ? '&#9728; Light' : '&#9790; Dark';
+      // Re-render charts & tinted blocks so colors stay crisp
+      state.blocks.forEach(renderBlock);
+      renderAllWires();
+    }
+
+    function screenToWorld(clientX, clientY) {
+      const rect = viewport.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left - state.panX) / state.zoom,
+        y: (clientY - rect.top - state.panY) / state.zoom
+      };
+    }
+
+    function applyTransform() {
+      world.style.transform = `translate(${state.panX}px, ${state.panY}px) scale(${state.zoom})`;
+      viewport.style.backgroundPosition = `${state.panX}px ${state.panY}px`;
+      viewport.style.backgroundSize = `${24 * state.zoom}px ${24 * state.zoom}px`;
+      zoomResetBtn.textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          panX: state.panX,
+          panY: state.panY,
+          zoom: state.zoom,
+          snap: state.snap,
+          blocks: state.blocks,
+          wires: state.wires
+        }));
+      } catch (e) {}
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        state.panX = parsed.panX ?? 0;
+        state.panY = parsed.panY ?? 0;
+        state.zoom = parsed.zoom ?? 1;
+        state.snap = !!parsed.snap;
+        state.blocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
+        state.wires = Array.isArray(parsed.wires) ? parsed.wires : [];
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function updateEmptyHint() {
+      emptyHint.style.opacity = state.blocks.length === 0 ? '1' : '0';
+      emptyHint.style.pointerEvents = 'none';
+    }
+
+    /* Block Factory */
+    function createBlockData(kind, x, y) {
+      const base = {
+        id: uid(),
+        kind, // 'chart' | 'text' | 'kpi' | 'checklist' | 'frame'
+        x: snapVal(x),
+        y: snapVal(y),
+        tintIndex: 0
+      };
+
+      if (kind === 'chart') {
+        const types = ['bar', 'line', 'doughnut', 'area'];
+        const chartType = types[state.blocks.filter(b => b.kind === 'chart').length % types.length];
+        const accent = AUTUMN_PALETTE[state.blocks.length % AUTUMN_PALETTE.length];
+        return {
+          ...base,
+          title: `Chart ${state.blocks.filter(b => b.kind === 'chart').length + 1}`,
+          chartType,
+          seriesName: 'Value',
+          accent,
+          showLegend: ['pie', 'doughnut', 'polarArea'].includes(chartType),
+          showGrid: true,
+          smoothLine: true,
+          width: 340,
+          height: 260,
+          items: [
+            { label: 'Mon', value: 24, color: AUTUMN_PALETTE[0] },
+            { label: 'Tue', value: 42, color: AUTUMN_PALETTE[1] },
+            { label: 'Wed', value: 35, color: AUTUMN_PALETTE[2] },
+            { label: 'Thu', value: 58, color: AUTUMN_PALETTE[3] }
+          ]
+        };
+      }
+
+      if (kind === 'text') {
+        return {
+          ...base,
+          title: 'Note',
+          text: '',
+          fontSize: 14,
+          textAlign: 'left',
+          width: 260,
+          height: 170
+        };
+      }
+
+      if (kind === 'kpi') {
+        return {
+          ...base,
+          title: 'Conversion Rate',
+          value: '24.8%',
+          delta: '+4.2%',
+          positive: true,
+          caption: 'vs previous 30 days',
+          width: 240,
+          height: 150
+        };
+      }
+
+      if (kind === 'checklist') {
+        return {
+          ...base,
+          title: 'Action Items',
+          width: 270,
+          height: 220,
+          tasks: [
+            { text: 'Define key metrics', done: true },
+            { text: 'Connect data sources', done: false },
+            { text: 'Review quarterly trend', done: false }
+          ]
+        };
+      }
+
+      if (kind === 'frame') {
+        return {
+          ...base,
+          title: 'Group Section',
+          width: 480,
+          height: 360
+        };
+      }
+    }
+
+    function addBlock(kind, worldX, worldY) {
+      const block = createBlockData(kind, worldX, worldY);
+      state.blocks.push(block);
+      renderBlock(block);
+      selectBlock(block.id);
+      updateEmptyHint();
+      saveState();
+      return block;
+    }
+
+    /* Chart Rendering */
+    function destroyChart(blockId) {
+      const instance = chartInstances.get(blockId);
+      if (instance) {
+        instance.destroy();
+        chartInstances.delete(blockId);
+      }
+    }
+
+    function hexToRgba(hex, alpha) {
+      const clean = hex.replace('#', '');
+      const num = parseInt(clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean, 16);
+      return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
+    }
+
+    function renderChartInside(block, canvas) {
+      destroyChart(block.id);
+      if (typeof Chart === 'undefined') return;
+
+      const dark = isDark();
+      const textColor = dark ? '#a09689' : '#787066';
+      const gridColor = dark ? 'rgba(255,255,255,0.06)' : 'rgba(34,31,28,0.06)';
+      const borderColorCard = dark ? '#211e1b' : '#fdfbf7';
+
+      const isArea = block.chartType === 'area';
+      const isHBar = block.chartType === 'hbar';
+      const chartType = isArea ? 'line' : (isHBar ? 'bar' : block.chartType);
+      const multiColor = ['pie', 'doughnut', 'polarArea', 'bar'].includes(chartType);
+
+      const labels = block.items.map(i => i.label);
+      const values = block.items.map(i => Number(i.value) || 0);
+      const itemColors = block.items.map((i, idx) => i.color || AUTUMN_PALETTE[idx % AUTUMN_PALETTE.length]);
+      const accent = block.accent || AUTUMN_PALETTE[0];
+
+      const dataset = {
+        label: block.seriesName || 'Value',
+        data: values,
+        backgroundColor: multiColor ? itemColors : hexToRgba(accent, isArea ? 0.24 : 0.78),
+        borderColor: ['pie', 'doughnut', 'polarArea'].includes(chartType)
+          ? borderColorCard
+          : (multiColor ? itemColors : accent),
+        borderWidth: ['pie', 'doughnut', 'polarArea'].includes(chartType) ? 2 : 2.5,
+        fill: isArea,
+        tension: block.smoothLine !== false ? 0.36 : 0,
+        borderRadius: chartType === 'bar' ? 7 : 0,
+        pointBackgroundColor: accent,
+        pointRadius: chartType === 'line' ? 4 : 0
+      };
+
+      const isRadial = ['pie', 'doughnut', 'polarArea', 'radar'].includes(chartType);
+      let scales = {};
+      if (!isRadial) {
+        scales = {
+          x: {
+            beginAtZero: isHBar,
+            grid: { display: block.showGrid && isHBar, color: gridColor },
+            ticks: { color: textColor, font: { size: 11 } }
+          },
+          y: {
+            beginAtZero: !isHBar,
+            grid: { display: block.showGrid && !isHBar, color: gridColor },
+            ticks: { color: textColor, font: { size: 11 } }
+          }
+        };
+      } else if (chartType === 'radar' || chartType === 'polarArea') {
+        scales = {
+          r: {
+            beginAtZero: true,
+            grid: { color: gridColor },
+            angleLines: { color: gridColor },
+            pointLabels: { color: textColor, font: { size: 11 } },
+            ticks: { display: false }
+          }
+        };
+      }
+
+      const chart = new Chart(canvas.getContext('2d'), {
+        type: chartType,
+        data: { labels, datasets: [dataset] },
+        options: {
+          indexAxis: isHBar ? 'y' : 'x',
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: { duration: 280 },
+          plugins: {
+            legend: {
+              display: !!block.showLegend,
+              position: 'bottom',
+              labels: { color: textColor, boxWidth: 10, padding: 12, font: { size: 11 } }
+            }
+          },
+          scales
+        }
+      });
+
+      chartInstances.set(block.id, chart);
+    }
+
+    /* Block DOM Rendering */
+    function renderBlock(block) {
+      let el = document.querySelector(`.flow-block[data-id="${block.id}"]`);
+      if (el) el.remove();
+
+      el = document.createElement('div');
+      el.className = `flow-block${block.kind === 'frame' ? ' is-frame' : ''}`;
+      el.dataset.id = block.id;
+      el.style.left = `${block.x}px`;
+      el.style.top = `${block.y}px`;
+      el.style.width = `${block.width}px`;
+      el.style.height = `${block.height}px`;
+
+      const tint = BLOCK_TINTS[block.tintIndex || 0];
+      if (tint && (tint.light || tint.dark) && block.kind !== 'frame') {
+        el.style.background = isDark() ? tint.dark : tint.light;
+      }
+
+      if (state.selectedBlockId === block.id) el.classList.add('selected');
+
+      const badgeLabel = block.kind === 'chart' ? block.chartType : block.kind;
+
+      el.innerHTML = `
+        <div class="block-header">
+          <div class="block-title-wrap">
+            <span class="block-badge">${escapeHtml(badgeLabel)}</span>
+            <span class="block-title" title="${escapeHtml(block.title)}">${escapeHtml(block.title)}</span>
+          </div>
+          <div class="block-actions">
+            <button class="icon-btn btn-edit" title="Edit">${block.kind === 'frame' ? '&#9998;' : '&#9998;'}</button>
+            <button class="icon-btn btn-dup" title="Duplicate">&#10064;</button>
+            <button class="icon-btn danger btn-del" title="Delete">&times;</button>
+          </div>
+        </div>
+        <div class="block-body"></div>
+        <div class="resize-handle" title="Resize">
+          <svg viewBox="0 0 12 12"><path d="M11 1L1 11M11 6L6 11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </div>
+        <div class="port port-top" data-side="top" title="Connect"></div>
+        <div class="port port-right" data-side="right" title="Connect"></div>
+        <div class="port port-bottom" data-side="bottom" title="Connect"></div>
+        <div class="port port-left" data-side="left" title="Connect"></div>
+      `;
+
+      const body = el.querySelector('.block-body');
+
+      // Populate body based on block kind
+      if (block.kind === 'chart') {
+        const canvas = document.createElement('canvas');
+        body.appendChild(canvas);
+        blocksLayer.appendChild(el);
+        renderChartInside(block, canvas);
+      } else if (block.kind === 'text') {
+        const ta = document.createElement('textarea');
+        ta.className = 'textbox-editor';
+        ta.placeholder = 'Write notes, insights, or explanations...';
+        ta.value = block.text || '';
+        ta.style.fontSize = `${block.fontSize || 14}px`;
+        ta.style.textAlign = block.textAlign || 'left';
+        ta.addEventListener('pointerdown', (e) => e.stopPropagation());
+        ta.addEventListener('input', () => {
+          block.text = ta.value;
+          saveState();
+        });
+
+        const bar = document.createElement('div');
+        bar.className = 'textbox-toolbar';
+        bar.innerHTML = `
+          <button class="mini-pill${block.fontSize === 12 ? ' active' : ''}" data-sz="12">S</button>
+          <button class="mini-pill${(block.fontSize || 14) === 14 ? ' active' : ''}" data-sz="14">M</button>
+          <button class="mini-pill${block.fontSize === 18 ? ' active' : ''}" data-sz="18">L</button>
+          <span style="flex:1"></span>
+          <button class="mini-pill${(block.textAlign || 'left') === 'left' ? ' active' : ''}" data-al="left">L</button>
+          <button class="mini-pill${block.textAlign === 'center' ? ' active' : ''}" data-al="center">C</button>
+          <button class="mini-pill${block.textAlign === 'right' ? ' active' : ''}" data-al="right">R</button>
+        `;
+        bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+        bar.querySelectorAll('[data-sz]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            block.fontSize = Number(btn.dataset.sz);
+            renderBlock(block);
+            saveState();
+          });
+        });
+        bar.querySelectorAll('[data-al]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            block.textAlign = btn.dataset.al;
+            renderBlock(block);
+            saveState();
+          });
+        });
+
+        body.appendChild(ta);
+        body.appendChild(bar);
+        blocksLayer.appendChild(el);
+      } else if (block.kind === 'kpi') {
+        body.innerHTML = `
+          <div class="kpi-wrap">
+            <div class="kpi-value">${escapeHtml(block.value)}</div>
+            <div class="kpi-sub-row">
+              ${block.delta ? `<span class="kpi-delta${block.positive === false ? ' negative' : ''}">${escapeHtml(block.delta)}</span>` : ''}
+              <span class="kpi-caption">${escapeHtml(block.caption || '')}</span>
+            </div>
+          </div>
+        `;
+        blocksLayer.appendChild(el);
+      } else if (block.kind === 'checklist') {
+        const total = block.tasks.length || 1;
+        const doneCount = block.tasks.filter(t => t.done).length;
+        const pct = Math.round((doneCount / total) * 100);
+
+        const wrap = document.createElement('div');
+        wrap.className = 'checklist-wrap';
+        wrap.innerHTML = `<div class="checklist-progress"><div class="checklist-progress-bar" style="width:${pct}%"></div></div>`;
+
+        block.tasks.forEach((task, idx) => {
+          const item = document.createElement('label');
+          item.className = `check-item${task.done ? ' done' : ''}`;
+          item.innerHTML = `<input type="checkbox" ${task.done ? 'checked' : ''} /><span>${escapeHtml(task.text)}</span>`;
+          item.addEventListener('pointerdown', (e) => e.stopPropagation());
+          item.querySelector('input').addEventListener('change', (e) => {
+            block.tasks[idx].done = e.target.checked;
+            renderBlock(block);
+            saveState();
+          });
+          wrap.appendChild(item);
+        });
+
+        body.appendChild(wrap);
+        blocksLayer.appendChild(el);
+      } else {
+        blocksLayer.appendChild(el);
+      }
+
+      // Selection
+      el.addEventListener('pointerdown', (e) => {
+        if (!e.target.closest('.port')) {
+          selectBlock(block.id);
+        }
+      });
+
+      // Drag block via header
+      const header = el.querySelector('.block-header');
+      header.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return;
+        e.stopPropagation();
+        selectBlock(block.id);
+        const pt = screenToWorld(e.clientX, e.clientY);
+        draggingBlock = {
+          id: block.id,
+          offsetX: pt.x - block.x,
+          offsetY: pt.y - block.y,
+          el
+        };
+        el.classList.add('dragging');
+      });
+
+      // Resize block
+      el.querySelector('.resize-handle').addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        selectBlock(block.id);
+        const pt = screenToWorld(e.clientX, e.clientY);
+        resizingBlock = {
+          id: block.id,
+          startX: pt.x,
+          startY: pt.y,
+          startW: block.width,
+          startH: block.height,
+          el
+        };
+      });
+
+      // Actions
+      el.querySelector('.btn-edit').addEventListener('click', (e) => {
+        e.stopPropagation();
+        openEditor(block.id);
+      });
+
+      el.querySelector('.btn-dup').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const clone = JSON.parse(JSON.stringify(block));
+        clone.id = uid();
+        clone.title = `${block.title} (Copy)`;
+        clone.x += 32;
+        clone.y += 32;
+        state.blocks.push(clone);
+        renderBlock(clone);
+        selectBlock(clone.id);
+        saveState();
+      });
+
+      el.querySelector('.btn-del').addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteBlock(block.id);
+      });
+
+      // Ports
+      el.querySelectorAll('.port').forEach(portEl => {
+        portEl.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          const side = portEl.dataset.side;
+
+          if (connecting && connecting.fromBlockId !== block.id) {
+            createWire(connecting.fromBlockId, connecting.fromSide, block.id, side);
+            cancelConnecting();
+            return;
+          }
+
+          const pos = getPortPosition(block, side);
+          connecting = {
+            fromBlockId: block.id,
+            fromSide: side,
+            startX: pos.x,
+            startY: pos.y,
+            curX: pos.x,
+            curY: pos.y,
+            moved: false
+          };
+          document.body.classList.add('is-connecting');
+          portEl.classList.add('active-source');
+          updatePreviewWire();
+        });
+      });
+    }
+
+    function deleteBlock(blockId) {
+      destroyChart(blockId);
+      state.blocks = state.blocks.filter(b => b.id !== blockId);
+      state.wires = state.wires.filter(w => w.fromBlockId !== blockId && w.toBlockId !== blockId);
+      const el = document.querySelector(`.flow-block[data-id="${blockId}"]`);
+      if (el) el.remove();
+      if (state.selectedBlockId === blockId) state.selectedBlockId = null;
+      renderAllWires();
+      updateEmptyHint();
+      saveState();
+    }
+
+    function selectBlock(blockId) {
+      state.selectedBlockId = blockId;
+      state.selectedWireId = null;
+      wireInspector.classList.remove('open');
+      document.querySelectorAll('.flow-block').forEach(el => {
+        el.classList.toggle('selected', el.dataset.id === blockId);
+      });
+      renderAllWires();
+    }
+
+    function clearSelection() {
+      state.selectedBlockId = null;
+      state.selectedWireId = null;
+      wireInspector.classList.remove('open');
+      document.querySelectorAll('.flow-block').forEach(el => el.classList.remove('selected'));
+      renderAllWires();
+    }
+
+    /* Wire Geometry & Rendering */
+    function getPortPosition(block, side) {
+      switch (side) {
+        case 'top': return { x: block.x + block.width / 2, y: block.y };
+        case 'right': return { x: block.x + block.width, y: block.y + block.height / 2 };
+        case 'bottom': return { x: block.x + block.width / 2, y: block.y + block.height };
+        case 'left': return { x: block.x, y: block.y + block.height / 2 };
+      }
+    }
+
+    function getSideDirection(side) {
+      switch (side) {
+        case 'top': return { x: 0, y: -1 };
+        case 'right': return { x: 1, y: 0 };
+        case 'bottom': return { x: 0, y: 1 };
+        case 'left': return { x: -1, y: 0 };
+      }
+    }
+
+    function computePath(x1, y1, side1, x2, y2, side2, curved = true) {
+      if (!curved) {
+        return {
+          d: `M ${x1} ${y1} L ${x2} ${y2}`,
+          midX: (x1 + x2) / 2,
+          midY: (y1 + y2) / 2
+        };
+      }
+      const dist = Math.hypot(x2 - x1, y2 - y1);
+      const offset = Math.max(48, Math.min(180, dist * 0.45));
+      const d1 = getSideDirection(side1);
+      const d2 = side2 ? getSideDirection(side2) : { x: -d1.x, y: -d1.y };
+
+      const cx1 = x1 + d1.x * offset;
+      const cy1 = y1 + d1.y * offset;
+      const cx2 = x2 + d2.x * offset;
+      const cy2 = y2 + d2.y * offset;
+
+      const midX = 0.125 * x1 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x2;
+      const midY = 0.125 * y1 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y2;
+
+      return {
+        d: `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`,
+        midX,
+        midY
+      };
+    }
+
+    function buildSvgDefs() {
+      const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+      WIRE_COLORS.forEach((col, i) => {
+        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+        marker.setAttribute('id', `arrow-${i}`);
+        marker.setAttribute('viewBox', '0 0 10 10');
+        marker.setAttribute('refX', '8.5');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('markerWidth', '6');
+        marker.setAttribute('markerHeight', '6');
+        marker.setAttribute('orient', 'auto-start-reverse');
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', 'M 0 1.5 L 10 5 L 0 8.5 z');
+        p.setAttribute('fill', col);
+        marker.appendChild(p);
+        defs.appendChild(marker);
+      });
+      return defs;
+    }
+
+    function createWire(fromBlockId, fromSide, toBlockId, toSide) {
+      if (fromBlockId === toBlockId) return;
+      const exists = state.wires.some(w =>
+        w.fromBlockId === fromBlockId && w.fromSide === fromSide &&
+        w.toBlockId === toBlockId && w.toSide === toSide
+      );
+      if (exists) return;
+
+      const wire = {
+        id: uid(),
+        fromBlockId,
+        fromSide,
+        toBlockId,
+        toSide,
+        label: '',
+        lineStyle: 'solid', // 'solid' | 'dashed' | 'animated'
+        curved: true,
+        arrow: true,
+        colorIndex: 0
+      };
+      state.wires.push(wire);
+      renderAllWires();
+      selectWire(wire.id);
+      saveState();
+    }
+
+    function renderAllWires() {
+      wiresLayer.innerHTML = '';
+      wiresLayer.appendChild(buildSvgDefs());
+
+      state.wires.forEach(wire => {
+        const fromBlock = state.blocks.find(b => b.id === wire.fromBlockId);
+        const toBlock = state.blocks.find(b => b.id === wire.toBlockId);
+        if (!fromBlock || !toBlock) return;
+
+        const p1 = getPortPosition(fromBlock, wire.fromSide);
+        const p2 = getPortPosition(toBlock, wire.toSide);
+        const { d, midX, midY } = computePath(p1.x, p1.y, wire.fromSide, p2.x, p2.y, wire.toSide, wire.curved !== false);
+
+        const cIdx = wire.colorIndex ?? 0;
+        const strokeColor = state.selectedWireId === wire.id ? WIRE_COLORS[1] : (WIRE_COLORS[cIdx] || WIRE_COLORS[0]);
+        const markerIdx = state.selectedWireId === wire.id ? 1 : cIdx;
+
+        const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        g.setAttribute('class', `wire-group${state.selectedWireId === wire.id ? ' selected' : ''}`);
+        g.dataset.id = wire.id;
+
+        const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        hit.setAttribute('class', 'wire-hit');
+        hit.setAttribute('d', d);
+
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('class', `wire-path${wire.lineStyle === 'animated' ? ' animated' : ''}`);
+        path.setAttribute('d', d);
+        path.setAttribute('stroke', strokeColor);
+        if (wire.lineStyle === 'dashed') path.setAttribute('stroke-dasharray', '7 5');
+        if (wire.arrow !== false) path.setAttribute('marker-end', `url(#arrow-${markerIdx})`);
+
+        g.appendChild(hit);
+        g.appendChild(path);
+
+        if (wire.label && wire.label.trim()) {
+          const textVal = wire.label.trim();
+          const padW = Math.max(44, textVal.length * 7 + 18);
+          const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+          rect.setAttribute('class', 'wire-label-bg');
+          rect.setAttribute('x', midX - padW / 2);
+          rect.setAttribute('y', midY - 11);
+          rect.setAttribute('width', padW);
+          rect.setAttribute('height', 22);
+
+          const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+          text.setAttribute('class', 'wire-label-text');
+          text.setAttribute('x', midX);
+          text.setAttribute('y', midY);
+          text.textContent = textVal;
+
+          g.appendChild(rect);
+          g.appendChild(text);
+        }
+
+        g.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          selectWire(wire.id);
+        });
+
+        wiresLayer.appendChild(g);
+      });
+
+      if (previewPathEl) wiresLayer.appendChild(previewPathEl);
+    }
+
+    function updatePreviewWire() {
+      if (!connecting) return;
+      if (!previewPathEl) {
+        previewPathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        previewPathEl.setAttribute('class', 'wire-preview');
+        wiresLayer.appendChild(previewPathEl);
+      }
+      const { d } = computePath(connecting.startX, connecting.startY, connecting.fromSide, connecting.curX, connecting.curY, null, true);
+      previewPathEl.setAttribute('d', d);
+    }
+
+    function cancelConnecting() {
+      connecting = null;
+      document.body.classList.remove('is-connecting');
+      document.querySelectorAll('.port.active-source').forEach(p => p.classList.remove('active-source'));
+      if (previewPathEl) {
+        previewPathEl.remove();
+        previewPathEl = null;
+      }
+    }
+
+    function selectWire(wireId) {
+      state.selectedWireId = wireId;
+      state.selectedBlockId = null;
+      document.querySelectorAll('.flow-block').forEach(el => el.classList.remove('selected'));
+      const wire = state.wires.find(w => w.id === wireId);
+      if (wire) {
+        wireLabelInput.value = wire.label || '';
+        const labels = { solid: 'Solid', dashed: 'Dashed', animated: 'Flowing' };
+        wireLineBtn.textContent = labels[wire.lineStyle || 'solid'];
+        wireCurveBtn.textContent = wire.curved !== false ? 'Curved' : 'Straight';
+        wireArrowBtn.textContent = wire.arrow !== false ? 'Arrow: On' : 'Arrow: Off';
+        renderWireColorDots(wire.colorIndex ?? 0);
+        wireInspector.classList.add('open');
+      }
+      renderAllWires();
+    }
+
+    function renderWireColorDots(activeIdx) {
+      wireColorsEl.innerHTML = '';
+      WIRE_COLORS.forEach((col, idx) => {
+        const dot = document.createElement('button');
+        dot.className = `color-dot${idx === activeIdx ? ' active' : ''}`;
+        dot.style.background = col;
+        dot.title = 'Wire color';
+        dot.addEventListener('click', () => {
+          const wire = state.wires.find(w => w.id === state.selectedWireId);
+          if (!wire) return;
+          wire.colorIndex = idx;
+          renderWireColorDots(idx);
+          renderAllWires();
+          saveState();
+        });
+        wireColorsEl.appendChild(dot);
+      });
+    }
+
+    /* Wire Inspector Events */
+    wireLabelInput.addEventListener('input', () => {
+      const wire = state.wires.find(w => w.id === state.selectedWireId);
+      if (!wire) return;
+      wire.label = wireLabelInput.value;
+      renderAllWires();
+      saveState();
+    });
+
+    wireLineBtn.addEventListener('click', () => {
+      const wire = state.wires.find(w => w.id === state.selectedWireId);
+      if (!wire) return;
+      const order = ['solid', 'dashed', 'animated'];
+      const next = order[(order.indexOf(wire.lineStyle || 'solid') + 1) % order.length];
+      wire.lineStyle = next;
+      wireLineBtn.textContent = { solid: 'Solid', dashed: 'Dashed', animated: 'Flowing' }[next];
+      renderAllWires();
+      saveState();
+    });
+
+    wireCurveBtn.addEventListener('click', () => {
+      const wire = state.wires.find(w => w.id === state.selectedWireId);
+      if (!wire) return;
+      wire.curved = wire.curved === false;
+      wireCurveBtn.textContent = wire.curved ? 'Curved' : 'Straight';
+      renderAllWires();
+      saveState();
+    });
+
+    wireArrowBtn.addEventListener('click', () => {
+      const wire = state.wires.find(w => w.id === state.selectedWireId);
+      if (!wire) return;
+      wire.arrow = wire.arrow === false;
+      wireArrowBtn.textContent = wire.arrow ? 'Arrow: On' : 'Arrow: Off';
+      renderAllWires();
+      saveState();
+    });
+
+    wireDeleteBtn.addEventListener('click', () => {
+      if (!state.selectedWireId) return;
+      state.wires = state.wires.filter(w => w.id !== state.selectedWireId);
+      state.selectedWireId = null;
+      wireInspector.classList.remove('open');
+      renderAllWires();
+      saveState();
+    });
+
+    /* Workspace Pointer Interactions */
+    viewport.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.flow-block') || e.target.closest('.wire-group')) return;
+      if (connecting) {
+        cancelConnecting();
+        return;
+      }
+      clearSelection();
+      panning = { startX: e.clientX - state.panX, startY: e.clientY - state.panY };
+      viewport.classList.add('panning');
+    });
+
+    viewport.addEventListener('dblclick', (e) => {
+      if (e.target.closest('.flow-block') || e.target.closest('.wire-group')) return;
+      const pt = screenToWorld(e.clientX, e.clientY);
+      addBlock('chart', pt.x - 170, pt.y - 130);
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (panning) {
+        state.panX = e.clientX - panning.startX;
+        state.panY = e.clientY - panning.startY;
+        applyTransform();
+        return;
+      }
+
+      if (draggingBlock) {
+        const pt = screenToWorld(e.clientX, e.clientY);
+        const block = state.blocks.find(b => b.id === draggingBlock.id);
+        if (!block) return;
+        block.x = snapVal(pt.x - draggingBlock.offsetX);
+        block.y = snapVal(pt.y - draggingBlock.offsetY);
+        draggingBlock.el.style.left = `${block.x}px`;
+        draggingBlock.el.style.top = `${block.y}px`;
+        renderAllWires();
+        return;
+      }
+
+      if (resizingBlock) {
+        const pt = screenToWorld(e.clientX, e.clientY);
+        const block = state.blocks.find(b => b.id === resizingBlock.id);
+        if (!block) return;
+        block.width = Math.max(200, snapVal(resizingBlock.startW + (pt.x - resizingBlock.startX)));
+        block.height = Math.max(130, snapVal(resizingBlock.startH + (pt.y - resizingBlock.startY)));
+        resizingBlock.el.style.width = `${block.width}px`;
+        resizingBlock.el.style.height = `${block.height}px`;
+        const chart = chartInstances.get(block.id);
+        if (chart) chart.resize();
+        renderAllWires();
+        return;
+      }
+
+      if (connecting) {
+        const pt = screenToWorld(e.clientX, e.clientY);
+        if (Math.hypot(pt.x - connecting.startX, pt.y - connecting.startY) > 6) {
+          connecting.moved = true;
+        }
+        connecting.curX = pt.x;
+        connecting.curY = pt.y;
+        updatePreviewWire();
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (panning) {
+        panning = null;
+        viewport.classList.remove('panning');
+        saveState();
+      }
+      if (draggingBlock) {
+        draggingBlock.el.classList.remove('dragging');
+        draggingBlock = null;
+        saveState();
+      }
+      if (resizingBlock) {
+        resizingBlock = null;
+        saveState();
+      }
+      if (connecting && connecting.moved) {
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        const targetPort = target ? target.closest('.port') : null;
+        if (targetPort) {
+          const targetBlockEl = targetPort.closest('.flow-block');
+          if (targetBlockEl && targetBlockEl.dataset.id !== connecting.fromBlockId) {
+            createWire(connecting.fromBlockId, connecting.fromSide, targetBlockEl.dataset.id, targetPort.dataset.side);
+          }
+        }
+        cancelConnecting();
+      }
+    });
+
+    viewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const rect = viewport.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const nextZoom = Math.min(2.5, Math.max(0.25, state.zoom * factor));
+      const ratio = nextZoom / state.zoom;
+
+      state.panX = mouseX - (mouseX - state.panX) * ratio;
+      state.panY = mouseY - (mouseY - state.panY) * ratio;
+      state.zoom = nextZoom;
+
+      applyTransform();
+      saveState();
+    }, { passive: false });
+
+    function zoomCenter(factor) {
+      const cx = window.innerWidth / 2;
+      const cy = window.innerHeight / 2;
+      const nextZoom = Math.min(2.5, Math.max(0.25, state.zoom * factor));
+      const ratio = nextZoom / state.zoom;
+      state.panX = cx - (cx - state.panX) * ratio;
+      state.panY = cy - (cy - state.panY) * ratio;
+      state.zoom = nextZoom;
+      applyTransform();
+      saveState();
+    }
+
+    document.getElementById('zoom-in').addEventListener('click', () => zoomCenter(1.15));
+    document.getElementById('zoom-out').addEventListener('click', () => zoomCenter(0.85));
+    zoomResetBtn.addEventListener('click', () => {
+      state.zoom = 1;
+      state.panX = 0;
+      state.panY = 0;
+      applyTransform();
+      saveState();
+    });
+
+    document.getElementById('zoom-fit').addEventListener('click', () => {
+      if (state.blocks.length === 0) {
+        zoomResetBtn.click();
+        return;
+      }
+      const minX = Math.min(...state.blocks.map(b => b.x));
+      const minY = Math.min(...state.blocks.map(b => b.y));
+      const maxX = Math.max(...state.blocks.map(b => b.x + b.width));
+      const maxY = Math.max(...state.blocks.map(b => b.y + b.height));
+      const bw = maxX - minX;
+      const bh = maxY - minY;
+      const pad = 110;
+      const zoom = Math.min(1.2, Math.max(0.35, Math.min((window.innerWidth - pad * 2) / bw, (window.innerHeight - pad * 2) / bh)));
+      state.zoom = zoom;
+      state.panX = (window.innerWidth - bw * zoom) / 2 - minX * zoom;
+      state.panY = (window.innerHeight - bh * zoom) / 2 - minY * zoom;
+      applyTransform();
+      saveState();
+    });
+
+    /* Keyboard Shortcuts */
+    window.addEventListener('keydown', (e) => {
+      const active = document.activeElement;
+      if (active && (['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName) || active.isContentEditable)) {
+        if (e.key === 'Escape') active.blur();
+        return;
+      }
+      if (e.key === 'Escape') {
+        cancelConnecting();
+        closeEditor();
+        moreMenu.classList.remove('open');
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (state.selectedWireId) wireDeleteBtn.click();
+        else if (state.selectedBlockId) deleteBlock(state.selectedBlockId);
+      }
+    });
+
+    /* Toolbar Buttons */
+    function spawnAtCenter(kind) {
+      const center = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+      const offset = (state.blocks.length % 5) * 24;
+      addBlock(kind, center.x - 160 + offset, center.y - 120 + offset);
+    }
+
+    document.getElementById('btn-add-chart').addEventListener('click', () => spawnAtCenter('chart'));
+    document.getElementById('btn-add-text').addEventListener('click', () => spawnAtCenter('text'));
+
+    document.getElementById('btn-more-blocks').addEventListener('click', (e) => {
+      e.stopPropagation();
+      moreMenu.classList.toggle('open');
+    });
+
+    moreMenu.querySelectorAll('[data-create]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        spawnAtCenter(btn.dataset.create);
+        moreMenu.classList.remove('open');
+      });
+    });
+
+    window.addEventListener('click', (e) => {
+      if (!e.target.closest('.dropdown-wrap')) moreMenu.classList.remove('open');
+    });
+
+    btnSnap.addEventListener('click', () => {
+      state.snap = !state.snap;
+      btnSnap.classList.toggle('active-toggle', state.snap);
+      saveState();
+    });
+
+    btnTheme.addEventListener('click', () => {
+      setTheme(isDark() ? 'light' : 'dark');
+    });
+
+    document.getElementById('btn-clear').addEventListener('click', () => {
+      if (state.blocks.length === 0 && state.wires.length === 0) return;
+      if (!confirm('Clear everything on your Flow canvas?')) return;
+      state.blocks.forEach(b => destroyChart(b.id));
+      state.blocks = [];
+      state.wires = [];
+      blocksLayer.innerHTML = '';
+      clearSelection();
+      renderAllWires();
+      updateEmptyHint();
+      saveState();
+    });
+
+    document.getElementById('btn-export').addEventListener('click', () => {
+      const data = JSON.stringify({
+        panX: state.panX,
+        panY: state.panY,
+        zoom: state.zoom,
+        snap: state.snap,
+        blocks: state.blocks,
+        wires: state.wires
+      }, null, 2);
+      const blob = new Blob([data], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'flow-canvas.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+
+    const importFile = document.getElementById('import-file');
+    document.getElementById('btn-import').addEventListener('click', () => importFile.click());
+    importFile.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          state.blocks.forEach(b => destroyChart(b.id));
+          blocksLayer.innerHTML = '';
+          state.panX = parsed.panX ?? 0;
+          state.panY = parsed.panY ?? 0;
+          state.zoom = parsed.zoom ?? 1;
+          state.snap = !!parsed.snap;
+          state.blocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
+          state.wires = Array.isArray(parsed.wires) ? parsed.wires : [];
+          btnSnap.classList.toggle('active-toggle', state.snap);
+          applyTransform();
+          state.blocks.forEach(renderBlock);
+          renderAllWires();
+          updateEmptyHint();
+          saveState();
+        } catch (err) {
+          alert('Invalid JSON file.');
+        }
+      };
+      reader.readAsText(file);
+      importFile.value = '';
+    });
+
+    /* Dynamic Editor Modal */
+    function buildTintSelector(selectedIdx) {
+      return `
+        <div class="field">
+          <label>Card Tint</label>
+          <select id="edit-tint">
+            ${BLOCK_TINTS.map((t, idx) => `<option value="${idx}" ${idx === (selectedIdx || 0) ? 'selected' : ''}>${t.name}</option>`).join('')}
+          </select>
+        </div>
+      `;
+    }
+
+    function openEditor(blockId) {
+      const block = state.blocks.find(b => b.id === blockId);
+      if (!block) return;
+      editingBlockId = blockId;
+
+      if (block.kind === 'chart') {
+        modalHeading.textContent = 'Edit Chart';
+        modalBody.innerHTML = `
+          <div class="form-row">
+            <div class="field">
+              <label>Chart Title</label>
+              <input type="text" id="edit-title" value="${escapeHtml(block.title)}" />
+            </div>
+            <div class="field">
+              <label>Chart Type</label>
+              <select id="edit-type">
+                <option value="bar" ${block.chartType === 'bar' ? 'selected' : ''}>Bar Chart</option>
+                <option value="hbar" ${block.chartType === 'hbar' ? 'selected' : ''}>Horizontal Bar</option>
+                <option value="line" ${block.chartType === 'line' ? 'selected' : ''}>Line Chart</option>
+                <option value="area" ${block.chartType === 'area' ? 'selected' : ''}>Area Chart</option>
+                <option value="pie" ${block.chartType === 'pie' ? 'selected' : ''}>Pie Chart</option>
+                <option value="doughnut" ${block.chartType === 'doughnut' ? 'selected' : ''}>Doughnut Chart</option>
+                <option value="polarArea" ${block.chartType === 'polarArea' ? 'selected' : ''}>Polar Area</option>
+                <option value="radar" ${block.chartType === 'radar' ? 'selected' : ''}>Radar Chart</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label>Series Name</label>
+              <input type="text" id="edit-series" value="${escapeHtml(block.seriesName || 'Value')}" />
+            </div>
+            <div class="field">
+              <label>Primary Color</label>
+              <input type="color" id="edit-accent" value="${block.accent || '#d97757'}" style="height:36px;padding:2px;" />
+            </div>
+          </div>
+          ${buildTintSelector(block.tintIndex)}
+          <div class="toggles-row">
+            <label class="toggle-check"><input type="checkbox" id="edit-legend" ${block.showLegend ? 'checked' : ''} /> Show Legend</label>
+            <label class="toggle-check"><input type="checkbox" id="edit-grid" ${block.showGrid !== false ? 'checked' : ''} /> Show Gridlines</label>
+            <label class="toggle-check"><input type="checkbox" id="edit-smooth" ${block.smoothLine !== false ? 'checked' : ''} /> Smooth Curves</label>
+          </div>
+          <div class="field">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <label>Data Points</label>
+              <button class="btn btn-outline" id="btn-add-row" type="button" style="padding:4px 10px;font-size:12px;">+ Add Row</button>
+            </div>
+            <table class="data-table">
+              <thead>
+                <tr><th>Label</th><th style="width:110px;">Value</th><th style="width:46px;">Color</th><th style="width:36px;"></th></tr>
+              </thead>
+              <tbody id="edit-rows"></tbody>
+            </table>
+          </div>
+        `;
+        const tbody = document.getElementById('edit-rows');
+        block.items.forEach(item => appendDataRow(tbody, item.label, item.value, item.color));
+        document.getElementById('btn-add-row').addEventListener('click', () => {
+          appendDataRow(tbody, `Item ${tbody.children.length + 1}`, Math.floor(Math.random() * 60) + 15);
+        });
+      } else if (block.kind === 'text') {
+        modalHeading.textContent = 'Edit Text Box';
+        modalBody.innerHTML = `
+          <div class="form-row">
+            <div class="field">
+              <label>Header Title</label>
+              <input type="text" id="edit-title" value="${escapeHtml(block.title)}" />
+            </div>
+            ${buildTintSelector(block.tintIndex)}
+          </div>
+          <div class="field">
+            <label>Content</label>
+            <textarea id="edit-text" rows="5">${escapeHtml(block.text || '')}</textarea>
+          </div>
+        `;
+      } else if (block.kind === 'kpi') {
+        modalHeading.textContent = 'Edit KPI Card';
+        modalBody.innerHTML = `
+          <div class="form-row">
+            <div class="field">
+              <label>Metric Title</label>
+              <input type="text" id="edit-title" value="${escapeHtml(block.title)}" />
+            </div>
+            <div class="field">
+              <label>Big Value</label>
+              <input type="text" id="edit-kpi-val" value="${escapeHtml(block.value)}" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label>Trend Badge (e.g., +12.4%)</label>
+              <input type="text" id="edit-kpi-delta" value="${escapeHtml(block.delta || '')}" />
+            </div>
+            <div class="field">
+              <label>Caption</label>
+              <input type="text" id="edit-kpi-cap" value="${escapeHtml(block.caption || '')}" />
+            </div>
+          </div>
+          <div class="form-row">
+            ${buildTintSelector(block.tintIndex)}
+            <div class="field" style="justify-content:flex-end;">
+              <label class="toggle-check"><input type="checkbox" id="edit-kpi-pos" ${block.positive !== false ? 'checked' : ''} /> Positive Trend Color</label>
+            </div>
+          </div>
+        `;
+      } else if (block.kind === 'checklist') {
+        modalHeading.textContent = 'Edit Checklist';
+        modalBody.innerHTML = `
+          <div class="form-row">
+            <div class="field">
+              <label>List Title</label>
+              <input type="text" id="edit-title" value="${escapeHtml(block.title)}" />
+            </div>
+            ${buildTintSelector(block.tintIndex)}
+          </div>
+          <div class="field">
+            <div style="display:flex;align-items:center;justify-content:space-between;">
+              <label>Tasks</label>
+              <button class="btn btn-outline" id="btn-add-task" type="button" style="padding:4px 10px;font-size:12px;">+ Add Task</button>
+            </div>
+            <table class="data-table">
+              <tbody id="edit-tasks"></tbody>
+            </table>
+          </div>
+        `;
+        const tbody = document.getElementById('edit-tasks');
+        block.tasks.forEach(t => appendTaskRow(tbody, t.text, t.done));
+        document.getElementById('btn-add-task').addEventListener('click', () => appendTaskRow(tbody, 'New task', false));
+      } else if (block.kind === 'frame') {
+        modalHeading.textContent = 'Edit Section Frame';
+        modalBody.innerHTML = `
+          <div class="field">
+            <label>Section Name</label>
+            <input type="text" id="edit-title" value="${escapeHtml(block.title)}" />
+          </div>
+        `;
+      }
+
+      editorModal.classList.add('open');
+    }
+
+    function appendDataRow(tbody, label = '', value = 0, color = AUTUMN_PALETTE[tbody.children.length % AUTUMN_PALETTE.length]) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td><input type="text" class="row-label" value="${escapeHtml(label)}" /></td>
+        <td><input type="number" step="any" class="row-value" value="${value}" /></td>
+        <td><input type="color" class="row-color" value="${color}" /></td>
+        <td><button type="button" class="icon-btn danger row-del">&times;</button></td>
+      `;
+      tr.querySelector('.row-del').addEventListener('click', () => {
+        if (tbody.children.length > 1) tr.remove();
+      });
+      tbody.appendChild(tr);
+    }
+
+    function appendTaskRow(tbody, text = '', done = false) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td style="width:28px;"><input type="checkbox" class="task-done" ${done ? 'checked' : ''} style="accent-color:var(--accent);" /></td>
+        <td><input type="text" class="task-text" value="${escapeHtml(text)}" /></td>
+        <td style="width:36px;"><button type="button" class="icon-btn danger row-del">&times;</button></td>
+      `;
+      tr.querySelector('.row-del').addEventListener('click', () => {
+        if (tbody.children.length > 1) tr.remove();
+      });
+      tbody.appendChild(tr);
+    }
+
+    function closeEditor() {
+      editorModal.classList.remove('open');
+      editingBlockId = null;
+    }
+
+    document.getElementById('modal-close').addEventListener('click', closeEditor);
+    document.getElementById('modal-cancel').addEventListener('click', closeEditor);
+    editorModal.addEventListener('click', (e) => {
+      if (e.target === editorModal) closeEditor();
+    });
+
+    document.getElementById('modal-save').addEventListener('click', () => {
+      const block = state.blocks.find(b => b.id === editingBlockId);
+      if (!block) return;
+
+      const titleEl = document.getElementById('edit-title');
+      if (titleEl) block.title = titleEl.value.trim() || 'Untitled';
+      const tintEl = document.getElementById('edit-tint');
+      if (tintEl) block.tintIndex = Number(tintEl.value) || 0;
+
+      if (block.kind === 'chart') {
+        block.chartType = document.getElementById('edit-type').value;
+        block.seriesName = document.getElementById('edit-series').value.trim() || 'Value';
+        block.accent = document.getElementById('edit-accent').value;
+        block.showLegend = document.getElementById('edit-legend').checked;
+        block.showGrid = document.getElementById('edit-grid').checked;
+        block.smoothLine = document.getElementById('edit-smooth').checked;
+
+        const rows = Array.from(document.querySelectorAll('#edit-rows tr'));
+        block.items = rows.map((tr, idx) => ({
+          label: tr.querySelector('.row-label').value.trim() || `Item ${idx + 1}`,
+          value: parseFloat(tr.querySelector('.row-value').value) || 0,
+          color: tr.querySelector('.row-color').value || AUTUMN_PALETTE[idx % AUTUMN_PALETTE.length]
+        }));
+      } else if (block.kind === 'text') {
+        block.text = document.getElementById('edit-text').value;
+      } else if (block.kind === 'kpi') {
+        block.value = document.getElementById('edit-kpi-val').value;
+        block.delta = document.getElementById('edit-kpi-delta').value;
+        block.caption = document.getElementById('edit-kpi-cap').value;
+        block.positive = document.getElementById('edit-kpi-pos').checked;
+      } else if (block.kind === 'checklist') {
+        const rows = Array.from(document.querySelectorAll('#edit-tasks tr'));
+        block.tasks = rows.map(tr => ({
+          done: tr.querySelector('.task-done').checked,
+          text: tr.querySelector('.task-text').value.trim() || 'Task'
+        }));
+      }
+
+      renderBlock(block);
+      renderAllWires();
+      saveState();
+      closeEditor();
+    });
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[s]));
+    }
+
+    // Boot
+    const savedTheme = localStorage.getItem(THEME_KEY) || 'light';
+    loadState();
+    btnSnap.classList.toggle('active-toggle', state.snap);
+    applyTransform();
+    setTheme(savedTheme);
+    updateEmptyHint();
+  </script>
+</body>
+</html>
